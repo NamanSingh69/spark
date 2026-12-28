@@ -1,0 +1,84 @@
+name: scratch
+on:
+  push:
+    branches: ['spark-scratch-*']
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Tests on the code before the fix
+        run: |
+          sed -i 's/override def readsEmptyFiles: Boolean = true/override def readsEmptyFiles: Boolean = false/' sql/core/src/main/scala/org/apache/spark/sql/execution/datasources/binaryfile/BinaryFileFormat.scala
+          git diff --stat
+          build/sbt 'sql/testOnly *BinaryFileFormatSuite *BinaryFile*ArchiveReadSuite' > out.txt 2>&1 || true
+          grep -E "FAILED|Tests:|Passed|Failed|error" out.txt | tail -60
+  green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: touched
+            suites: "*BinaryFileFormatSuite *BinaryFile*ArchiveReadSuite *FileIndexSuite *FileSourceCustomMetadataStructSuite *FileMetadataStructSuite *SaveLoadSuite *FileBasedDataSourceSuite *V1TimeTravelCacheSuite"
+          - name: datasources
+            suites: "org.apache.spark.sql.execution.datasources.*"
+          - name: sources-streaming
+            suites: "org.apache.spark.sql.sources.* *FileStreamSourceSuite *FileStreamSinkV1Suite *FileStreamSinkV2Suite *OptimizeMetadataOnlyQuerySuite *DynamicPartitionPruning* *CachedTableSuite"
+    name: green (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Tests
+        run: |
+          set +e
+          build/sbt 'sql/testOnly ${{ matrix.suites }}' > out.txt 2>&1
+          code=$?
+          grep -E "FAILED|Tests:|Passed|Failed|Total number|\[error\]" out.txt | tail -80
+          exit $code
+  style:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Scala style
+        run: dev/lint-scala
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build
+        run: build/sbt -Phive package > out.txt 2>&1 || (tail -60 out.txt; exit 1)
+      - name: Python packages
+        run: pip install -q -U pip && (pip install -q --group dev || pip install -q numpy pandas pyarrow openpyxl py4j) && pip install -q openpyxl && pip list | grep -iE "pandas|pyarrow|openpyxl|numpy"
+      - name: Python tests with the fix
+        run: |
+          python/run-tests --python-executables python3 --testnames pyspark.pandas.tests.io.test_dataframe_spark_io || (tail -150 python/unit-tests.log; exit 1)
+      - name: Python test without the filters, must fail
+        run: |
+          sed -i '/.where("length > 0")/d' python/pyspark/pandas/namespace.py
+          git diff --stat
+          if python/run-tests --python-executables python3 --testnames pyspark.pandas.tests.io.test_dataframe_spark_io; then exit 1; fi
+          grep -E "^(ERROR|FAILED|FAIL)|Error:" python/unit-tests.log | tail -20
