@@ -91,6 +91,20 @@ trait BinaryFileArchiveReadBase extends QueryTest with SharedSparkSession {
     }
   }
 
+  test("SPARK-63298: an archive file without any bytes is one record, and has no entries") {
+    archiveExtensions.foreach { ext =>
+      withArchiveFile(ext) { archive =>
+        assert(archive.createNewFile())
+        checkAnswer(
+          read(archive.getCanonicalPath, Map.empty).select("length", "content"),
+          Row(0L, Array.emptyByteArray))
+        val entries = read(archive.getCanonicalPath, Map("wholeFile" -> "false"))
+        assert(entries.select("content").collect().isEmpty)
+        assert(entries.count() == 0L)
+      }
+    }
+  }
+
   test("wholeFile=false sources path and length from each entry, modtime from the parent") {
     withArchiveFile() { archive =>
       writeArchive(archive, Seq("a.bin" -> bytes("aaa"), "b.bin" -> bytes("bbbb")))

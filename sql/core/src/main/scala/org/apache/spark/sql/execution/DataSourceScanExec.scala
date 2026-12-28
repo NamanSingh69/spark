@@ -455,8 +455,11 @@ trait FileSourceScanLike extends DataSourceScanExec with SessionStateHelper {
     // they can be used to do pruning at the planning phase.
     val staticDataFilters = dataFilters.filterNot(isDynamicPruningFilter)
     val staticPartitionFilters = partitionFilters.filterNot(isDynamicPruningFilter)
-    val partitionDirectories = relation.location.listFiles(
-      staticPartitionFilters, staticDataFilters)
+    val partitionDirectories = if (relation.fileFormat.readsEmptyFiles) {
+      relation.location.listFilesIncludingEmpty(staticPartitionFilters, staticDataFilters)
+    } else {
+      relation.location.listFiles(staticPartitionFilters, staticDataFilters)
+    }
     val fileListing = GenericScanFileListing(partitionDirectories.toArray)
     setFilesNumAndSizeMetric(fileListing, static = true)
     val timeTakenMs = NANOSECONDS.toMillis(

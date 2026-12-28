@@ -27,6 +27,8 @@ It produces a DataFrame with the following columns and possibly partition column
 * `length`: LongType
 * `content`: BinaryType
 
+An empty file is a record as well, with a `length` of 0 and an empty `content`.
+
 To read whole binary files, you need to specify the data source `format` as `binaryFile`.
 To load files with paths matching a given glob pattern while keeping the behavior of partition discovery,
 you can use the general data source option `pathGlobFilter`.

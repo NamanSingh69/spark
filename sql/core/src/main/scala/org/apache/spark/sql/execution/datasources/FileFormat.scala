@@ -98,6 +98,12 @@ trait FileFormat {
   }
 
   /**
+   * Returns whether this format returns rows for files without any bytes, for example rows with the
+   * metadata of the file. By default it does not, and a scan leaves such files out.
+   */
+  def readsEmptyFiles: Boolean = false
+
+  /**
    * Returns a function that can be used to read a single file in as an Iterator of InternalRow.
    *
    * @param dataSchema The global data schema. It can be either specified by the user, or
