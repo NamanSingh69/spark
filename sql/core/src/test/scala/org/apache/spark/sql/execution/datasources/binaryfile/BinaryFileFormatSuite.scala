@@ -34,6 +34,7 @@ import org.apache.spark.sql.execution.datasources.PartitionedFile
 import org.apache.spark.sql.functions.col
 import org.apache.spark.sql.internal.SQLConf.SOURCES_BINARY_FILE_MAX_LENGTH
 import org.apache.spark.sql.sources._
+import org.apache.spark.sql.streaming.Trigger
 import org.apache.spark.sql.test.SharedSparkSession
 import org.apache.spark.sql.types._
 import org.apache.spark.util.Utils
@@ -383,6 +384,87 @@ class BinaryFileFormatSuite extends SharedSparkSession {
         case Row(p: String, c: Array[Byte]) =>
           assert(p.endsWith(file.getAbsolutePath), "should support space in file name")
           assert(c === content, "should read file with space in file name")
+      }
+    }
+  }
+
+  /** Creates `dir` with a file of 3 bytes, an empty file and an empty `_SUCCESS` file in it. */
+  private def writeFilesWithEmptyFile(dir: File): Unit = {
+    Files.createDirectories(dir.toPath)
+    Files.write(new File(dir, "data.bin").toPath, "123".getBytes)
+    Files.createFile(new File(dir, "empty.bin").toPath)
+    Files.createFile(new File(dir, "_SUCCESS").toPath)
+  }
+
+  test("SPARK-63298: empty files are read as records") {
+    withTempDir { dir =>
+      writeFilesWithEmptyFile(dir)
+      val emptyFile = new File(dir, "empty.bin")
+
+      val df = spark.read.format(BINARY_FILE).load(dir.getPath)
+      checkAnswer(
+        df.select(col("_metadata.file_name"), col(LENGTH), col(CONTENT)),
+        Seq(Row("data.bin", 3L, "123".getBytes), Row("empty.bin", 0L, Array.emptyByteArray)))
+      assert(df.count() === 2)
+      checkAnswer(
+        df.where(col(LENGTH) === 0L).select(PATH, MODIFICATION_TIME),
+        Row(fs.makeQualified(new Path(emptyFile.toURI)).toString,
+          new Timestamp(emptyFile.lastModified())))
+      checkAnswer(df.where(col(LENGTH) > 0L).select(LENGTH), Row(3L))
+      checkAnswer(df.where("_metadata.file_size = 0").select(LENGTH), Row(0L))
+
+      // The path of the empty file itself, and the options which select files.
+      assert(spark.read.format(BINARY_FILE).load(emptyFile.getPath).count() === 1)
+      Seq("empty*" -> 1, "data*" -> 1, "*.bin" -> 2, "*.txt" -> 0).foreach { case (glob, count) =>
+        assert(spark.read.format(BINARY_FILE).option("pathGlobFilter", glob)
+          .load(dir.getPath).count() === count, glob)
+      }
+    }
+  }
+
+  test("SPARK-63298: empty files are read as records from partition directories") {
+    withTempDir { dir =>
+      writeFilesWithEmptyFile(new File(dir, "year=2014"))
+      val onlyEmptyDir = new File(dir, "year=2015")
+      onlyEmptyDir.mkdir()
+      Files.createFile(new File(onlyEmptyDir, "empty.bin").toPath)
+
+      val df = spark.read.format(BINARY_FILE).load(dir.getPath)
+      checkAnswer(df.select("year", LENGTH), Seq(Row(2014, 3L), Row(2014, 0L), Row(2015, 0L)))
+      checkAnswer(df.where("year = 2015").select(LENGTH), Row(0L))
+      checkAnswer(
+        spark.read.format(BINARY_FILE).option("recursiveFileLookup", true).load(dir.getPath)
+          .select(LENGTH),
+        Seq(Row(3L), Row(0L), Row(0L)))
+
+      withTable("t") {
+        sql(s"CREATE TABLE t ($PATH STRING, $MODIFICATION_TIME TIMESTAMP, $LENGTH BIGINT, " +
+          s"$CONTENT BINARY, year INT) USING $BINARY_FILE PARTITIONED BY (year) " +
+          s"LOCATION '${dir.toURI}'")
+        sql("MSCK REPAIR TABLE t")
+        checkAnswer(
+          sql(s"SELECT year, $LENGTH FROM t"),
+          Seq(Row(2014, 3L), Row(2014, 0L), Row(2015, 0L)))
+        checkAnswer(sql(s"SELECT $LENGTH FROM t WHERE year = 2015"), Row(0L))
+      }
+    }
+  }
+
+  test("SPARK-63298: empty files are read as records by a streaming query") {
+    withTempDir { dir =>
+      writeFilesWithEmptyFile(dir)
+      val query = spark.readStream.format(BINARY_FILE).schema(BinaryFileFormat.schema)
+        .load(dir.getPath)
+        .select(LENGTH)
+        .writeStream.format("memory").queryName("binary_file_stream")
+        .trigger(Trigger.AvailableNow())
+        .start()
+      try {
+        query.processAllAvailable()
+        checkAnswer(spark.table("binary_file_stream"), Seq(Row(3L), Row(0L)))
+      } finally {
+        query.stop()
+        spark.catalog.dropTempView("binary_file_stream")
       }
     }
   }

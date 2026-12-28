@@ -134,6 +134,15 @@ trait FileIndex {
       partitionFilters: Seq[Expression], dataFilters: Seq[Expression]): Seq[PartitionDirectory]
 
   /**
+   * Same as [[listFiles]], but also returns the files without any bytes, which implementations may
+   * leave out of [[listFiles]]. A scan calls this for formats that return rows for such files, see
+   * [[FileFormat.readsEmptyFiles]].
+   */
+  def listFilesIncludingEmpty(
+      partitionFilters: Seq[Expression], dataFilters: Seq[Expression]): Seq[PartitionDirectory] =
+    listFiles(partitionFilters, dataFilters)
+
+  /**
    * Returns the list of files that will be read when scanning this relation. This call may be
    * very expensive for large tables.
    * The strings returned are expected to be url-encoded paths.

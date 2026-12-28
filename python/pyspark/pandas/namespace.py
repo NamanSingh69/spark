@@ -878,6 +878,7 @@ def read_parquet(
             default_session()
             .read.format("binaryFile")
             .load(path)
+            .where("length > 0")  # An empty file has no Parquet footer
             .limit(1)
             .select(read_index_metadata("content").alias("index_metadata"))
             .select("index_metadata.*")
@@ -1210,6 +1211,7 @@ def read_excel(
     sampled = (
         spark.read.format("binaryFile")
         .load(io)
+        .where("length > 0")  # An empty file is not an Excel file
         .select("content")
         .limit(1)  # Read at most 1 file
         .mapInPandas(func=lambda iterator: map(sample_data, iterator), schema="sampled BINARY")
@@ -1267,6 +1269,7 @@ def read_excel(
         sdf = (
             spark.read.format("binaryFile")
             .load(io)
+            .where("length > 0")
             .select("content")
             .mapInPandas(lambda iterator: map(output_func, iterator), schema=return_schema)
         )

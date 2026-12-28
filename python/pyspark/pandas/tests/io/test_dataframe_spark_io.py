@@ -270,6 +270,10 @@ class DataFrameSparkIOTestsMixin:
 
             self.assert_eq(ps.read_excel(tmp), pd.read_excel(path1))
 
+            # SPARK-63298: empty files in the directory are left out
+            open("{}/empty.xlsx".format(tmp), "wb").close()
+            self.assert_eq(ps.read_excel(tmp), pd.read_excel(path1))
+
             path2 = "{}/file2.xlsx".format(tmp)
             self.test_pdf[["i32"]].to_excel(path2)
             print(ps.read_excel(tmp, index_col=0).sort_index())

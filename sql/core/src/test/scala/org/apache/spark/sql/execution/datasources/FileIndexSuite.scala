@@ -1004,6 +1004,30 @@ class FileIndexSuite extends SharedSparkSession {
       assert(dataFiles.toSet === Set("data.txt"))
     }
   }
+
+  test("SPARK-63298: only listFilesIncludingEmpty returns empty files") {
+    def fileNames(directories: Seq[PartitionDirectory]): Seq[String] =
+      directories.flatMap(_.files).map(_.getPath.getName).sorted
+
+    def writeFiles(dir: File): Unit = {
+      dir.mkdirs()
+      stringToFile(new File(dir, "data.txt"), "data")
+      Seq("empty.txt", "_SUCCESS", ".hidden").foreach(new File(dir, _).createNewFile())
+    }
+
+    withTempDir { dir =>
+      writeFiles(dir)
+      val index = new InMemoryFileIndex(spark, Seq(new Path(dir.getCanonicalPath)), Map.empty, None)
+      assert(fileNames(index.listFiles(Nil, Nil)) === Seq("data.txt"))
+      assert(fileNames(index.listFilesIncludingEmpty(Nil, Nil)) === Seq("data.txt", "empty.txt"))
+    }
+    withTempDir { dir =>
+      writeFiles(new File(dir, "p=1"))
+      val index = new InMemoryFileIndex(spark, Seq(new Path(dir.getCanonicalPath)), Map.empty, None)
+      assert(fileNames(index.listFiles(Nil, Nil)) === Seq("data.txt"))
+      assert(fileNames(index.listFilesIncludingEmpty(Nil, Nil)) === Seq("data.txt", "empty.txt"))
+    }
+  }
 }
 
 object DeletionRaceFileSystem {

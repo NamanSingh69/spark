@@ -91,6 +91,41 @@ trait BinaryFileArchiveReadBase extends QueryTest with SharedSparkSession {
     }
   }
 
+  test("SPARK-63298: an archive file without any bytes is one record, and has no entries") {
+    archiveExtensions.foreach { ext =>
+      withArchiveFile(ext) { archive =>
+        assert(archive.createNewFile())
+        checkAnswer(
+          read(archive.getCanonicalPath, Map.empty).select("length", "content"),
+          Row(0L, Array.emptyByteArray))
+        val entries = read(archive.getCanonicalPath, Map("wholeFile" -> "false"))
+        assert(entries.select("content").collect().isEmpty)
+        assert(entries.count() == 0L)
+      }
+    }
+  }
+
+  test("SPARK-63298: wholeFile=false reads empty files and empty entries as records") {
+    archiveExtensions.foreach { ext =>
+      withTempDir { dir =>
+        writeArchive(new File(dir, s"archive.$ext"),
+          Seq("a.bin" -> bytes("aaa"), "b.bin" -> Array.emptyByteArray))
+        assert(new File(dir, s"empty.$ext").createNewFile())
+        assert(new File(dir, "loose.bin").createNewFile())
+        val df = read(dir.getCanonicalPath, Map("wholeFile" -> "false"))
+        val archiveRows =
+          Seq(Row(s"archive.$ext", 3L, bytes("aaa")), Row(s"archive.$ext", 0L, bytes("")))
+        checkAnswer(
+          df.select("_metadata.file_name", "length", "content"),
+          archiveRows :+ Row("loose.bin", 0L, bytes("")))
+        // Leaves out the empty files, but not the empty entries.
+        checkAnswer(
+          df.where("_metadata.file_size > 0").select("_metadata.file_name", "length", "content"),
+          archiveRows)
+      }
+    }
+  }
+
   test("wholeFile=false sources path and length from each entry, modtime from the parent") {
     withArchiveFile() { archive =>
       writeArchive(archive, Seq("a.bin" -> bytes("aaa"), "b.bin" -> bytes("bbbb")))

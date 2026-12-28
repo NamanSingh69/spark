@@ -59,6 +59,11 @@ class CatalogFileIndex(
     filterPartitions(partitionFilters).listFiles(Nil, dataFilters)
   }
 
+  override def listFilesIncludingEmpty(
+      partitionFilters: Seq[Expression], dataFilters: Seq[Expression]): Seq[PartitionDirectory] = {
+    filterPartitions(partitionFilters).listFilesIncludingEmpty(Nil, dataFilters)
+  }
+
   override def refresh(): Unit = fileStatusCache.invalidateAll()
 
   /**

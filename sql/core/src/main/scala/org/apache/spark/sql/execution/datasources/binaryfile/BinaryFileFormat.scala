@@ -86,6 +86,9 @@ case class BinaryFileFormat() extends FileFormat
     false
   }
 
+  // The path, length and modification time of an empty file are data as well.
+  override def readsEmptyFiles: Boolean = true
+
   override def shortName(): String = BINARY_FILE
 
   override def toString: String = "BINARYFILE"
@@ -120,7 +123,10 @@ case class BinaryFileFormat() extends FileFormat
       val path = file.toPath
       val fs = path.getFileSystem(broadcastedHadoopConf.value.value)
       val status = fs.getFileStatus(path)
-      if (archiveReadEnabled && SupportsArchiveFormat.isArchivePath(path)) {
+      if (archiveReadEnabled && SupportsArchiveFormat.isArchivePath(path) && file.fileSize == 0) {
+        // A file without any bytes holds no entries, and is not a valid archive to open either.
+        Iterator.empty
+      } else if (archiveReadEnabled && SupportsArchiveFormat.isArchivePath(path)) {
         SupportsArchiveFormat.readArchiveEntries(
             path, broadcastedHadoopConf.value.value,
             fileSourceOptions.ignoredPathSegmentRegexPattern,
