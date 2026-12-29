@@ -1009,14 +1009,22 @@ def _check_series_convert_timestamps_localize(
     if isinstance(s.dtype, pd.DatetimeTZDtype):
         return s.dt.tz_convert(to_tz).dt.tz_localize(None)
     elif is_datetime64_dtype(s.dtype) and from_tz != to_tz:
+
+        def convert(ts: Any) -> Any:
+            if ts is pd.NaT:
+                return ts
+            localized = ts.tz_localize(from_tz, ambiguous=False, nonexistent="NaT")
+            if localized is pd.NaT:
+                # The clock change skips this time. Use the offset before the change, as the
+                # JVM does.
+                before = (ts - pd.Timedelta(days=1)).tz_localize(
+                    from_tz, ambiguous=False, nonexistent="shift_backward"
+                )
+                localized = (ts - before.utcoffset()).tz_localize("UTC")
+            return localized.tz_convert(to_tz).tz_localize(None)
+
         # `s.dt.tz_localize('tzlocal()')` doesn't work properly when including NaT.
-        return s.apply(
-            lambda ts: (  # type: ignore[arg-type]
-                ts.tz_localize(from_tz, ambiguous=False).tz_convert(to_tz).tz_localize(None)  # type: ignore[return-value]
-                if ts is not pd.NaT
-                else pd.NaT
-            )
-        )
+        return s.apply(convert)
     else:
         return s
 

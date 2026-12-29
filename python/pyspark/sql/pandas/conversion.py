@@ -826,23 +826,17 @@ class SparkConversionMixin:
                         axis="columns",
                     )
                     copied = True
-            else:
-                should_localize = not prefer_timestamp_ntz
-                for column, series in pdf.items():
-                    s = series
-                    if (
-                        should_localize
-                        and isinstance(s.dtype, pd.DatetimeTZDtype)
-                        and s.dt.tz is not None
-                    ):
-                        s = _check_series_convert_timestamps_tz_local(series, timezone)
+            elif not prefer_timestamp_ntz:
+                for i, (_, series) in enumerate(pdf.items()):
+                    s = _check_series_convert_timestamps_tz_local(series, timezone)
                     if s is not series:
                         if not copied:
                             # Copy once if the series is modified to prevent the original
                             # Pandas DataFrame from being updated
                             pdf = pdf.copy()
                             copied = True
-                        pdf[column] = s
+                        # By position, as column names can occur more than once
+                        pdf.isetitem(i, s)
 
             for column, series in pdf.items():
                 if is_timedelta64_dtype(series):
