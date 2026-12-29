@@ -1,0 +1,44 @@
+name: scratch
+on: create
+permissions:
+  contents: read
+jobs:
+  python:
+    if: startsWith(github.ref_name, 'spark-scratch-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 5 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build
+        run: build/sbt -Phive package > out.txt 2>&1 || (tail -60 out.txt; exit 1)
+      - name: Python packages
+        run: pip install -q -U pip && (pip install -q --group dev || pip install -q numpy pandas pyarrow py4j grpcio grpcio-status googleapis-common-protos zstandard) && pip list | grep -iE "pandas|pyarrow|numpy|grpcio"
+      - name: Tests with the fix
+        run: |
+          python/run-tests --python-executables python3 --testnames 'pyspark.sql.tests.arrow.test_arrow,pyspark.sql.tests.connect.arrow.test_parity_arrow,pyspark.sql.tests.test_creation,pyspark.sql.tests.pandas.test_pandas_udf,pyspark.sql.tests.pandas.test_pandas_map,pyspark.sql.pandas.conversion,pyspark.sql.pandas.types' || (tail -200 python/unit-tests.log; exit 1)
+          grep -E "^Ran |^OK|skipped" python/unit-tests.log | tail -20
+      - name: New tests without the fix, must fail
+        run: |
+          git checkout HEAD~2 -- python/pyspark/sql/pandas/conversion.py
+          rm -f python/unit-tests.log
+          if python/run-tests --python-executables python3 --testnames pyspark.sql.tests.arrow.test_arrow; then exit 1; fi
+          grep -E "^(ERROR|FAIL)|Error: |^Ran|^FAILED" python/unit-tests.log | tail -30
+  lint:
+    if: startsWith(github.ref_name, 'spark-scratch-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Python packages
+        run: pip install -q -U pip && (pip install -q --group dev || true) && (pip install -q --group lint || true) && pip list | grep -iE "ruff|mypy|pandas"
+      - name: Python style and types
+        run: dev/lint-python
